@@ -455,7 +455,7 @@ static void boot_rootfs(void)
            MS_NOSUID | MS_NOEXEC, 0);
     mkdirat(AT_FDCWD, "/newroot/tmp", 0755);
     mount_("tmpfs", "/newroot/tmp", "tmpfs",
-           MS_NOSUID | MS_NOEXEC, 0);
+           MS_NOSUID, 0);
     mkdirat(AT_FDCWD, "/newroot/dev/pts", 0755);
     mount_("devpts", "/newroot/dev/pts", "devpts",
            MS_NOSUID | MS_NOEXEC, 0);

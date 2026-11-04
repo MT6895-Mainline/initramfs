@@ -23,6 +23,18 @@
 #define NVDATA_PARTITION "/dev/sdc13"
 #endif
 
+/*
+ * expdb, see /dev/disk/by-partlabel/expdb.  LK's AEE stage only records the
+ * first exception: while the ipanic header there is valid it logs "skip due
+ * to expdb has data" and never dumps the next crash.  Stock Android's aee
+ * daemon clears it after collecting; nothing in our userspace does, so every
+ * WDT/cold reset lost ramoops.  Invalidate the magic (the XAGR log scan does
+ * not need the header) so the next reset can be dumped and restored by LK.
+ */
+#ifndef EXPDB_PARTITION
+#define EXPDB_PARTITION "/dev/sdc11"
+#endif
+
 /* WiFi NVRAM blob lives on nvdata; the driver requests it from
  * /lib/firmware/mediatek/mt6895/WIFI on the rootfs.
  */
@@ -135,6 +147,11 @@ static long read_(long fd, void *buf, unsigned long len)
 static long write_(long fd, const void *buf, unsigned long len)
 {
     return ksys(64, fd, (long)buf, len, 0, 0);
+}
+
+static long fsync_(long fd)
+{
+    return ksys(82, fd, 0, 0, 0, 0);
 }
 
 static long mkdirat(long dirfd, const char *path, long mode)
@@ -580,6 +597,38 @@ static int bootnext_check(void)
     sync_();
     kmsg("CINIT: bootnext -> Android loop boot\n");
     return 1;
+}
+
+/*
+ * Clear the expdb ipanic magic so LK's AEE stage is allowed to dump the next
+ * exception.  Only the first 4 bytes (magic) are touched: the rest of the
+ * partition, including the XAGR snapshots read by read-lastboot-log.sh, stays
+ * intact.  The kernel has already consumed the restored pstore image by the
+ * time this runs.
+ */
+static void expdb_invalidate(void)
+{
+    static const unsigned int zero = 0;
+    long fd = -1;
+    int i;
+
+    for (i = 0; i < 100; i++) {
+        fd = openat(AT_FDCWD, EXPDB_PARTITION, O_WRONLY, 0);
+        if (fd >= 0)
+            break;
+        sleep_ms(100);
+    }
+    if (fd < 0) {
+        kmsg("CINIT: expdb: not found, skip invalidate\n");
+        return;
+    }
+
+    if (write_(fd, &zero, sizeof(zero)) != (long)sizeof(zero))
+        kmsg("CINIT: expdb: invalidate failed\n");
+    else
+        kmsg("CINIT: expdb: ipanic header invalidated\n");
+    fsync_(fd);
+    close_(fd);
 }
 
 static void adb_recovery(void)
@@ -1262,6 +1311,9 @@ void _start(void)
     mknod_loop_nodes();
 
     kmsg("CINIT: minimal init start\n");
+
+    /* Allow LK to dump the next crash to expdb (stock aee does this). */
+    expdb_invalidate();
 
     /* One-shot Android boot request stored on the Arch rootfs. */
     if (bootnext_check())

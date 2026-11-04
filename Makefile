@@ -16,6 +16,8 @@ BOOT_PARTITION ?= /dev/sdc86
 
 ROOT := $(CURDIR)/root
 INIT := $(ROOT)/init
+SWITCH_ROOT := $(ROOT)/switch_root
+ANDROID_FW := $(ROOT)/android_firmware
 OUT_LZ4 := $(CURDIR)/initramfs.cpio.lz4
 TMP_CPIO := $(CURDIR)/initramfs.cpio
 
@@ -29,11 +31,17 @@ $(INIT): init.c
 	rm -f $(ROOT)/sys/init
 	$(CC) $(CFLAGS) -DBOOT_PARTITION=\"$(BOOT_PARTITION)\" -o $@ init.c
 
-$(TMP_CPIO): $(INIT)
+$(SWITCH_ROOT): init.c
+	$(CC) $(CFLAGS) -DSWITCH_ROOT_HELPER -o $@ init.c
+
+$(ANDROID_FW): init.c
+	$(CC) $(CFLAGS) -DANDROID_FW_HELPER -o $@ init.c
+
+$(TMP_CPIO): $(INIT) $(SWITCH_ROOT) $(ANDROID_FW)
 	cd $(ROOT) && find . -print | $(CPIO) -o -H newc > $@
 
 $(OUT_LZ4): $(TMP_CPIO)
 	$(LZ4) -l -9 -f $< $@ >/dev/null
 
 clean:
-	rm -f $(INIT) $(ROOT)/sys/init $(TMP_CPIO) $(OUT_LZ4)
+	rm -f $(INIT) $(SWITCH_ROOT) $(ANDROID_FW) $(ROOT)/sys/init $(TMP_CPIO) $(OUT_LZ4)
